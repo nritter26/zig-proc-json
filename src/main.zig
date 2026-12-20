@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 
 // glibc, 64-bit Linux layout
 const StatVfs = extern struct {
@@ -15,6 +16,15 @@ const StatVfs = extern struct {
     namemax: c_ulong,
     spare: [6]c_int,
 };
+
+const disk_paths = [_][*:0]const u8{ "/data", "/" };
+
+fn diskSpaceAny() Disk {
+    for (disk_paths) |p| {
+        if (diskSpace(p)) |d| return d else |_| {}
+    }
+    return .{};
+}
 
 // NVIDIA NVMLlib, 64-bit
 const NvmlReturn = c_int;
@@ -71,6 +81,12 @@ fn readInto(io: std.Io, path: []const u8, buf: []u8) ![]u8 {
     const data = try std.Io.Dir.cwd().readFile(io, path, buf);
     if (data.len == buf.len) return error.Truncated;
     return data;
+}
+
+/// Optional read: returns 0 length on any failure (missing, denied, truncated)
+fn readOpt(io: std.Io, path: []const u8, buf: []u8) usize {
+    const data = readInto(io, path, buf) catch return 0;
+    return data.len;
 }
 
 /// Returns null when there is no sensor
@@ -178,11 +194,11 @@ pub const SysInfo = struct {
     }
 
     pub fn refresh(self: *SysInfo, io: std.Io) !void {
-        self.meminfo_len      = (try readInto(io, "/proc/meminfo", &self.meminfo_buf)).len;
-        self.uptime_len       = (try readInto(io, "/proc/uptime", &self.uptime_buf)).len;
-        self.network_len      = (try readInto(io, "/proc/net/dev", &self.network_buf)).len;
-        self.hostname_len     = (try readInto(io, "/proc/sys/kernel/hostname", &self.hostname_buf)).len;
-        self.loadavg_len      = (try readInto(io, "/proc/loadavg", &self.loadavg_buf)).len;
+        self.meminfo_len      = readOpt(io, "/proc/meminfo", &self.meminfo_buf);
+        self.uptime_len       = readOpt(io, "/proc/uptime", &self.uptime_buf);
+        self.network_len      = readOpt(io, "/proc/net/dev", &self.network_buf);
+        self.hostname_len     = readOpt(io, "/proc/sys/kernel/hostname", &self.hostname_buf);
+        self.loadavg_len      = readOpt(io, "/proc/loadavg", &self.loadavg_buf);
 
         // optional: AMD GPU support
         self.amdgpuname_len = 0;
@@ -196,7 +212,7 @@ pub const SysInfo = struct {
         // optional: some kernels have no pressure info
         self.pressure_len     = if (readInto(io, "/proc/pressure/cpu", &self.pressure_buf)) |data| data.len else |_| 0;
 
-        self.disk             = try diskSpace("/");
+        self.disk             = diskSpaceAny();
         self.temp_milli_c     = readTemp(io);
     }
 
