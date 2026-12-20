@@ -1,3 +1,5 @@
 # Kate editor
 *.kate-swp
 *~
+# Zig build
+build
